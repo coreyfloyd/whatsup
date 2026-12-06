@@ -1,0 +1,16 @@
+# Private-only paths. `git archive` leaves them out of the public release tree (RELEASING.md).
+/AGENTS.md export-ignore
+/CLAUDE.md export-ignore
+/.claude/** export-ignore
+/.codex/** export-ignore
+/.mcp.json export-ignore
+/.code-review-graph/** export-ignore
+/temporal/** export-ignore
+/docs/architecture/** export-ignore
+/docs/decisions/** export-ignore
+/docs/evals/** export-ignore
+/docs/logs/** export-ignore
+/docs/plans/** export-ignore
+/docs/research/** export-ignore
+/docs/reviews/** export-ignore
+/docs/specs/** export-ignore

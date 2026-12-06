@@ -13,6 +13,8 @@ function host(on: On) {
   const tools: Record<string, unknown>[] = []
   const store = new Map<string, unknown>()
   on('tool.register', (_$, e) => { tools.push(e); return { value: { tool: `mcp__whatsup__${e.name}` } } })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
   on('env.get', () => ({ value: undefined }))
@@ -235,7 +237,7 @@ describe('Desktop native pane', () => {
     test(`empty sections, original indexes and three item states at ${columns}, ${placement}`, async ($, on) => {
       const h = host(on); await start($)
       const empty = { label: section.label, verb: section.verb, item_kind: section.item_kind }
-      await report($, { scope: 'Public release', sections: [empty, { ...empty, name: section.name }, { ...empty, name: '', description: '', items: [] }, section, empty, { ...empty, description: section.description }],
+      await report($, { scope: 'Public release', sections: [empty, { ...empty, name: section.name }, { ...empty, name: '', description: '', items: [] }, section, { ...empty, description: 'Hidden description-only section' }, { ...empty, name: 'Instructions', description: section.description }],
         workers: [{ name: 'session', role: 'main', status: 'waiting', state: 'waiting' }, { name: 'adapter', role: 'gen-runtime', status: 'generating', state: 'running' }, { name: 'reviewer', role: 'eval-web', status: 'done', state: 'done' }] })
       const ui = await mount($, 'desktop', columns)
       await ui.redraw({ title: 'whatsup', bodyColumns: columns, isFocused: false, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} })

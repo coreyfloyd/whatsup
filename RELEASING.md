@@ -8,7 +8,7 @@ history. Do not rename its remote, make it public, or push its branches or tags
 to the public repository. Publication is a separate, human-confirmed action;
 preparing a candidate does not authorize running the publication commands below.
 
-The marketplace entry and plugin manifest both carry version `0.2.5`. Keep them
+The marketplace entry and plugin manifest both carry version `0.2.6`. Keep them
 in sync for later releases. The plugin payload is `mod/`; the reader ships inside
 it. A GitHub marketplace install requires no release archive or pip dependency.
 
@@ -130,6 +130,11 @@ A validation pass alone does not attest an end-to-end public install.
 ## Later releases
 
 Maintain the public repository's history normally after the initial publication.
+Build the transfer tree with `git archive` from the private source, never by
+copying the checkout: `.gitattributes` marks the private-only paths (agent rules,
+tool settings, the workflow module and the planning folders under `docs/`)
+`export-ignore`, and `tests/test_release.py` fails if an archive contains one.
+A new private-only path needs its own `export-ignore` line and a test entry.
 Transfer only reviewed release-tree changes, synchronize both version fields,
 run the same suites, and follow the public repository's review and branch policy.
 Each published version then gets a signed GitHub release, below.
@@ -158,22 +163,28 @@ the release's proof of origin.
 The signing key is the maintainer's release key, shared with the maintainer's
 other plugin releases. Its fingerprint is in `RELEASE_SIGNING_FINGERPRINT` and its
 public key is `keys/whatsup-release.asc`. `tests/test_release_signing.py` fails if
-the two disagree. Never replace the key in a routine release. Rotating it is a
-separate, reviewed change.
+the two disagree. The key file carries the primary key and its dedicated signing
+subkey. Releases from 0.2.6 on are signed by the subkey; earlier releases, signed
+by the primary key, still verify with the same file. Never replace the key in a
+routine release. Rotating it is a separate, reviewed change. Before the signing
+subkey expires (2027-11-16), the key's owner renews it and the renewed public key
+file is committed here; expiry stops new signing, not verification.
 
-### Signing is a manual maintainer step
+### Signing: maintainer approval, signing node signature
 
-The maintainer signs. An agent must never attempt it. Signing binds a human
-decision to the published archive, and an agent that could sign unattended would
-remove that binding.
+The maintainer approves each exact release by replying **SIGN** to its approval
+summary. The summary freezes the version, commit, tag, archive and checksum
+hashes and the exact upload list; a changed candidate needs a new summary and a
+new SIGN. The maintainer is never asked to run signing commands, set `GPG_TTY`,
+answer a pinentry prompt or provide a passphrase.
 
-An agent running this runbook stops at the build step, hands the maintainer the
-exact command, and resumes at verification once the signed files exist. Do not use
-`gpg --pinentry-mode loopback`, pipe a passphrase from a file or environment
-variable, or install a GUI pinentry so an agent session can answer the prompt.
-The key's passphrase is held by a TTY-bound pinentry, so an agent attempt fails
-with `gpg: signing failed: Inappropriate ioctl for device`. That message is the
-gate working.
+After SIGN, the configured signing node signs only the frozen checksum with the
+release key's dedicated, expiring, signing-only subkey, held by its managed-secret
+service. The primary secret key stays off that node. Key and passphrase bytes
+never enter agent output, command arguments or logs. `verify-release.sh` checks
+the primary fingerprint, so a subkey signature verifies against the published key
+file, which carries the primary key and the signing subkey. Consumers holding an
+older copy of the key file need the current one to verify subkey-signed releases.
 
 ### Tag the published commit
 
@@ -189,47 +200,49 @@ VERSION_VALUE="$(python3 -c 'import json; print(json.load(open("mod/.claude-plug
 TAG="v$VERSION_VALUE"
 FINGERPRINT="$(tr -d '[:space:]' < "$WHATSUP_SOURCE/RELEASE_SIGNING_FINGERPRINT")"
 test -z "$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"
-gpg --list-secret-keys "$FINGERPRINT"
 git tag -a "$TAG" HEAD -m "whatsup $VERSION_VALUE"
 git push origin "$TAG"
 test "$(git ls-remote origin "refs/tags/$TAG^{}" | awk '{print $1}')" = "$(git rev-parse HEAD)"
 ```
 
-Never move or force-push a published tag.
+Never move or force-push a published tag. The signing node refuses a release
+whose tag is absent or does not resolve to the approved commit.
 
-### Build and sign (maintainer only)
+### Build the unsigned candidate
 
-From an interactive terminal in that clone, on the tagged commit. The build script
-archives the repository it is run from, so the source checkout's copy also signs a
-published commit that predates the script:
+In that clone, on the tagged commit. The build script archives the repository it
+is run from, so the source checkout's copy also builds a published commit that
+predates the script:
 
 ```bash
-export GPG_TTY="$(tty)"
-WHATSUP_GPG_KEY="$FINGERPRINT" bash "$WHATSUP_SOURCE/scripts/build-release.sh" "$TMPDIR/whatsup-dist"
+bash "$WHATSUP_SOURCE/scripts/build-release.sh" "$TMPDIR/whatsup-dist" --unsigned
+cp "$WHATSUP_SOURCE/keys/whatsup-release.asc" "$WHATSUP_SOURCE/scripts/verify-release.sh" "$TMPDIR/whatsup-dist/"
 ```
 
-If the tag exists, the build refuses unless `HEAD` is the tagged commit.
+This writes the archive and checksum without running GnuPG and removes any stale
+signature. If the tag exists, the build refuses unless `HEAD` is the tagged
+commit. Freeze these files; the approval summary names them. After SIGN, signing
+adds only the detached checksum signature. Never rebuild an approved candidate,
+and never run the build in signing mode for a release.
 
 ### Verify, publish and re-verify
 
-Everything from here is safe for an agent to run:
+The signing node publishes the release for `$TAG` with `$TAG` as its title and
+reviewed release notes, attaching the archive, checksum, signature, public key and
+verification script, then downloads all five assets afresh and runs the
+downloaded `verify-release.sh` with the fingerprint above. Check it the same way:
 
 ```bash
 DIST="$TMPDIR/whatsup-dist"
 bash "$WHATSUP_SOURCE/scripts/verify-release.sh" \
   "$DIST/whatsup-$VERSION_VALUE.tar.gz" "$WHATSUP_SOURCE/keys/whatsup-release.asc" "$FINGERPRINT"
 test -z "$(tar -tzf "$DIST/whatsup-$VERSION_VALUE.tar.gz" | grep -v '^whatsup/')"
-cp "$WHATSUP_SOURCE/keys/whatsup-release.asc" "$WHATSUP_SOURCE/scripts/verify-release.sh" "$DIST/"
 ```
 
-Write reviewed release notes to a file outside the repository, then publish the
-release for `$TAG` with `$TAG` as its title and those notes, attaching the
-archive, checksum, signature, public key and verification script from `$DIST`.
-Download all five assets into a new directory, compare the key and script with
-the source copies using `cmp`, and run the downloaded `verify-release.sh` on the
-downloaded archive with the fingerprint above. Stop on any mismatch and inspect
-the remote tag, release, asset names and checksums before changing anything
-remote; do not assume an upload with the same name overwrites the old asset.
+Compare the downloaded key and script with the source copies using `cmp`. Stop
+on any mismatch and inspect the remote tag, release, asset names and checksums
+before changing anything remote; do not assume an upload with the same name
+overwrites the old asset.
 
 ## Failure and recovery
 

@@ -1,3 +1,4 @@
+import { sessionKey } from './session-store'
 /** Public report contract. The interface document reproduces REPORT_SCHEMA verbatim. */
 export type ReportItem = { title: string; number?: number; identity?: string; link?: string; state: 'queued' | 'active' | 'done' }
 export type ReportSection = { label: string; name?: string; verb: string; item_kind: string; description?: string; identity?: string; link?: string; items?: ReportItem[]; fields?: { label: string; value: string }[] }
@@ -61,7 +62,7 @@ export const REPORT_SCHEMA: Schema = {
 }
 export const REPORT_TOOL = 'mcp__whatsup__report'
 export const REPORT_DESCRIPTION = 'Replace this session’s entire context report: scope, a short statement of the session’s whole work or intended outcome, with no ticket numbers, stable across tasks; optional ordered sections (label, name, verb, item_kind, description, items, fields); items (title, number, identity, link, queued/active/done state), each exactly one unit of its section’s item_kind that belongs to that section (one ticket, never a group of tickets or work from another container), with groupings and work steps in the queue section; optional workers (name, role, status, state, model, task, times and token usage). Minimum: {"scope":"Ship the public release of Session Status"}. Omitted sections, workers and decisions clear the previous lists. Decisions require stable identity, question, why_now, answer-sufficient context, at least two options (identity, label, benefit, cost), and recommendation (option identity, reason). Retain outstanding decisions in every complete report; update missing context during discussion and remove only resolved or withdrawn decisions, including resolutions from custom answers in chat. Discussion requests leave decisions pending; submission acceptance is not resolution. Keep identities stable across unchanged reports; changed question, context, options or recommendation creates a new version. Validation checks structure and nonempty text, not prose truth or sufficiency. This is display state, not authorization.'
-export const reportKey = (session: string) => `context-report:${session}`
+export const reportKey = sessionKey('context-report')
 
 /** The engine spreads a tool's arguments beside its own keys on the `tool.call` event; this keeps only the arguments. */
 export function reportArguments(event: object): Record<string, unknown> {

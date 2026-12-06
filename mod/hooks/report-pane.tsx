@@ -1,3 +1,6 @@
+import { storeFailure, StoreWriteError } from './session-store'
+import { decisionNumbersKey } from './decision-numbers'
+import type { DecisionNumbers } from './decision-numbers'
 import { answerStates, discussDecision, inputUnavailableKey, selectAnswer, sendAnswer } from './decision-input'
 import { CHOSEN } from './chosen-style'
 import { atom, read, update } from 'claude-code'
@@ -17,8 +20,7 @@ import type { Template } from './templates'
 export type ReportView = { shown: string | null; expanded: number[]; decision?: string | null }
 export const reportViews = atom({ plugin: 'whatsup', key: 'reportViews' } as const, {} as Record<string, ReportView>)
 
-export function registerReportPane(on: On, recorded: boolean) {
-  if (recorded) return
+export function registerReportPane(on: On) {
   const desktop = new Map<string, { revision: number; input: string; sequence?: number; actions: Map<string, () => unknown> }>()
   let revision = 0
   on('ui.message', { component: 'Pane', requestId: 'session-status' }, async ($, e, next) => {
@@ -56,8 +58,15 @@ export function registerReportPane(on: On, recorded: boolean) {
     let usage: SessionUsage | undefined
     try { usage = await $.session.usage() } catch { /* Unknown measurements render as unavailable. */ }
     const sessionBox = sessionRows(report?.scope ?? 'No scope yet', session, facts ?? { started: now, folder: await $.session.cwd() }, usage, now, columns, config?.session.density ?? 'compact', current?.off_reason)
-    const workers = await paneWorkers($, now)
-    const lines = [...reportLines(current?.report ?? report, columns, view.expanded, undefined, config, view.decision, await answerStates($, session), !await $.store.get(inputUnavailableKey(session)), e.surface === 'desktop').filter(line => line.key !== 'scope'), ...workerLines(workers, columns, now, config?.motion === false || await reducedMotion($), config?.status_emoji, e.surface === 'desktop')]
+    let workers: Awaited<ReturnType<typeof paneWorkers>>
+    try { workers = await paneWorkers($, now) } catch (error) {
+      if (!(error instanceof StoreWriteError)) throw error
+      workers = []
+    }
+    const numbering = await $.store.get(decisionNumbersKey(session)) as DecisionNumbers | undefined
+    const lines = [...reportLines(current?.report ?? report, columns, view.expanded, undefined, config, view.decision, await answerStates($, session), !await $.store.get(inputUnavailableKey(session)), e.surface === 'desktop', numbering?.numbers).filter(line => line.key !== 'scope'), ...workerLines(workers, columns, now, config?.motion === false || await reducedMotion($), config?.status_emoji, e.surface === 'desktop')]
+    const failure = storeFailure(session)
+    if (failure) lines.unshift({ key: 'store-failure', dim: true, parts: [{ text: clip(`whatsup couldn't save: ${failure}`, columns) }] })
     const rowKeys = ['hide-session-top', 'hide-session-top-space', ...sessionBox.map(row => `session-row-${row.key}`), 'hide-session-bottom',
       ...lines.map(line => (line.item || line.decision || line.action) ? `line-${line.key}` : `hide-${line.key}`)]
     const overflowing = rows > 1 && rowKeys.length > rows
@@ -160,7 +169,7 @@ export function registerReportPane(on: On, recorded: boolean) {
         let content = nativeParts(line)
         const workerIndex = /^worker-(\d+)$/.exec(line.key)?.[1]
         if (workerIndex !== undefined) content = [nativeText('title', `▾ ${workers[Number(workerIndex)]!.role} · ${workers[Number(workerIndex)]!.name}`, line.accent, line.dim, true)]
-        if (line.decision && columns >= 24) content = [nativeText('title', `${view.decision === line.decision.version ? '▾' : '▸'} Decision ${Number(line.key.split('-')[1]) + 1}`, line.accent, false, true)]
+        if (line.decision && columns >= 24) content = [nativeText('title', `${view.decision === line.decision.version ? '▾' : '▸'} Decision ${line.decision.number}`, line.accent, false, true)]
         let body
         if (line.action) {
           const a = line.action

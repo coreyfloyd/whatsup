@@ -14,7 +14,6 @@ const section = { label: 'Project', name: 'session-status', verb: 'achieved', it
 ] }
 const output = (l: any) => (l.prefix ?? '') + (l.marker ?? '') + l.parts.map((p: any) => p.text).join('') + (l.suffix ?? '')
 const nodes = (n: any): any[] => !n || typeof n !== 'object' ? [] : [n, ...(n.children ?? []).flatMap(nodes)]
-const text = (n: any): string => typeof n === 'string' ? n : (n?.children ?? []).map(text).join('')
 
 describe('chosen design', () => {
   for (const columns of [40, 80]) test(`section states, palette, hatching, expansion and celebration at ${columns}`, () => {
@@ -62,6 +61,8 @@ describe('chosen design', () => {
   test('empty space stays text on hover and a pointer click dismisses a card', async ($, on) => {
     mock.clock(on)
     const store = new Map<string, unknown>()
+    on('store.keys', () => ({ value: [...store.keys()] }))
+    on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
     on('store.get', (_$, e) => ({ value: store.get(e.key) }))
     on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
     on('session.id', () => ({ value: 'chosen' }))
@@ -87,7 +88,6 @@ describe('chosen design', () => {
       expect(nodes(await paneTree(ui)).some(n => n.props?.position === 'absolute')).toBe(false)
       await ui.press({ key: 'show-section-0' })
     }
-    expect(text(await paneTree(ui))).not.toContain('Recorded snapshot')
   })
 })
 

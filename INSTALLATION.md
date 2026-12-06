@@ -41,7 +41,9 @@ tar -xzf whatsup-0.2.0.tar.gz
 
 The published fingerprint is `09674AFF392661238F4ACBD9F32B3A412CD5EFC5`, also in
 [RELEASE_SIGNING_FINGERPRINT](RELEASE_SIGNING_FINGERPRINT). The verifier requires
-a signature by that primary key and an archive matching the signed checksum.
+a signature by that key, or by its signing subkey from 0.2.6 on, and an archive
+matching the signed checksum. Use the `whatsup-release.asc` published with the
+release you verify: a copy from before 0.2.6 lacks the subkey.
 Then install from the extracted `whatsup/` directory as a checkout, below, and
 keep it available. Replace the version consistently for a later release.
 

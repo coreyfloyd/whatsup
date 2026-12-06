@@ -18,6 +18,8 @@ function host(on: On, agents: () => unknown[] = () => []) {
   on('session.usage', () => ({ value: { context: { tokens: 1000, window: 200000 }, rateLimits: [] } }))
   on('agent.list', () => ({ value: agents() as any }))
   on('settings.read', () => ({ value: { prefersReducedMotion: true } }))
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
   on('env.get', () => ({ value: undefined }))

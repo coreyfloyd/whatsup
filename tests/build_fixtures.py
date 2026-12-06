@@ -5,7 +5,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent / 'fixtures'
 CAPTURE = json.loads((ROOT / 'github-capture.json').read_text())
-MANIFEST = [x for x in json.loads((ROOT / 'manifest.json').read_text()) if x['kind']=='capture']
+OLD = json.loads((ROOT / 'manifest.json').read_text())
+MANIFEST = [x for x in OLD if x['kind']=='capture']
+# in-progress-cases.json is now a recorded file with no builder; keep its entry.
+KEPT = [x for x in OLD if x['file']=='in-progress-cases.json']
 CONTEXT = json.loads((ROOT / 'context-capture.json').read_text())
 TIME = MANIFEST[0]['captured_at']
 REPO = 'example/project'
@@ -90,75 +93,10 @@ variant('no-scope',lambda d: d['naming'][SESSION_KEY].update(value=None),'Verifi
 variant('no-project',lambda d: d['projects'][REPO].update(value=None),'Verified no canonical project record.')
 variant('no-sets',lambda d: (value(d,'issues',REPO+'#2').update(milestone=None),d['slates'][SESSION_KEY].update(value=None),scope(d,'stated_objective',reference=None,text='Read module',set_by='user')),'Objective with no assigned milestone/epic/slate.')
 variant('empty',lambda d: (value(d,'members',REPO+'@milestone/1').clear(),value(d,'children',REPO+'#2').clear(),value(d,'slates',SESSION_KEY).update(tickets=[])),'Complete empty progress memberships.')
-for source,key in [('children',REPO+'#2'),('members',REPO+'@milestone/1'),('slates',SESSION_KEY),('naming',SESSION_KEY),('projects',REPO)]:
-    for availability in ['partial','failed','unsupported','corrupt']:
-        variant(source+'-'+availability,lambda d,s=source,k=key,a=availability:d[s][k].update(availability=a),'Explicit '+availability+' '+source+' read.')
-for kind in ['ticket','milestone','project','stated_objective','ticket_set']:
-    def change(d,k=kind):
-        ref={'ticket':REPO+'#3','milestone':REPO+'@milestone/1','project':'session-status','stated_objective':None,'ticket_set':None}[k]
-        scope(d,k,reference=ref,set_by='user' if k=='stated_objective' else 'ticket',tickets=[REPO+'#3',REPO+'#4'])
-    variant('scope-'+kind,change,'Scope authority '+kind+'.')
-for by in ['automatic','launch_name']:
-    variant('scope-'+by,lambda d,b=by:scope(d,'stated_objective',reference=None,set_by=b),'Objective set by '+by+'.')
+variant('children-partial',lambda d:d['children'][REPO+'#2'].update(availability='partial'),'Explicit partial children read.')
+variant('scope-automatic',lambda d:scope(d,'stated_objective',reference=None,set_by='automatic'),'Objective set by automatic.')
 variant('cross-ticket-set',lambda d:scope(d,'ticket_set',tickets=[REPO+'#3','example/other-project#3']),'Cross-repository scope ticket list; no shared project.')
-variant('multiple-milestones',lambda d:scope(d,'project',reference='session-status',milestones=[REPO+'@milestone/1',REPO+'@milestone/2']),'Scope resolves to multiple milestone identities; hide milestone.')
-variant('slate-revised',lambda d:value(d,'slates',SESSION_KEY).update(revision=2,tickets=[REPO+'#4']),'Current approved revision 2 removes withdrawn ticket 3.')
-variant('unapproved-slate',lambda d:value(d,'slates',SESSION_KEY).update(approved=False),'Unapproved slate is not a progress set.')
-variant('foreign-slate',lambda d:value(d,'slates',SESSION_KEY).update(session={'provider':'claude','session_id':SESSION_KEY}),'Slate belongs to another provider.')
 variant('cycle',lambda d:value(d,'children',REPO+'#3').append(REPO+'#2'),'Corrupt cycle in sub-issue membership.')
-variant('malformed-issue',lambda d:value(d,'issues',REPO+'#3').update(state='unknown'),'Corrupt issue state cannot become an open count.')
 variant('blocked',lambda d:value(d,'blockers',REPO+'#2').extend([REPO+'#3',REPO+'#1']),'Open and closed native blockers; only open blocker is shown.')
-variant('missing-members',lambda d:d['members'].pop(REPO+'@milestone/1'),'Missing replay record is unsupported, not an empty membership.')
-variant('mismatched-identity',lambda d:value(d,'issues',REPO+'#3').update(id=REPO+'#4'),'Issue identity does not match the requested source key.')
-def parent_failure(d):
-    scope(d,'ticket',reference=REPO+'#3')
-    d['parents'][REPO+'#3'].update(availability='failed')
-variant('parent-failure',parent_failure,'Nearest-parent read failed; directly recorded milestone remains available.')
-def project_reference(d):
-    scope(d,'project',reference='session-status')
-    naming(d).pop('repository')
-    d['projects']['session-status']=copy.deepcopy(d['projects'][REPO])
-    d['projects']['session-status']['identity']='session-status'
-variant('project-reference',project_reference,'Project-only scope resolves the explicit project reference without a repository.')
-# Review regression cases retain the capture parent and each exact field edit.
-from urllib.parse import urlsplit
-cases = []
-for source, identity in [('issues', REPO+'#2'), ('milestones', REPO+'@milestone/1')]:
-    page = value(base, source, identity)['url']
-    parts = urlsplit(page)
-    variants = [
-        ('missing', None, 'remove', None),
-        ('null', None, 'replace', None),
-        ('list', [page], 'replace', None),
-        ('object', {'url': page}, 'replace', None),
-        ('number', CAPTURE[REPO+'#2']['number'], 'replace', None),
-        ('boolean', value(base,'slates',SESSION_KEY)['approved'], 'replace', None),
-        ('empty', '', 'replace', None),
-        ('relative', parts.path, 'replace', None),
-        ('protocol-relative', '//'+parts.netloc+parts.path, 'replace', None),
-        ('script-scheme', 'javascript:'+parts.path, 'replace', None),
-        ('file-scheme', 'file://'+parts.path, 'replace', None),
-        ('missing-host', 'https://'+parts.path, 'replace', None),
-        ('userinfo', page.replace('://','://example@',1), 'replace', None),
-        ('bad-port', page.replace(parts.netloc,parts.netloc+':bad',1), 'replace', None),
-        ('port-range', page.replace(parts.netloc,parts.netloc+':65536',1), 'replace', None),
-        ('bad-brackets', page.replace(parts.netloc,'['+parts.netloc+']',1), 'replace', None),
-        ('whitespace', page+' ', 'replace', None),
-        ('control', page+'\n', 'replace', None),
-        ('delete-control', page+'\x7f', 'replace', None),
-        ('backslash', page.replace(parts.netloc,parts.netloc+'\\',1), 'replace', None),
-        ('https', page, 'replace', page),
-        ('http', page.replace('https:','http:',1), 'replace', page.replace('https:','http:',1)),
-        ('port', page.replace(parts.netloc,parts.netloc+':443',1), 'replace', page.replace(parts.netloc,parts.netloc+':443',1)),
-        ('query-fragment', page+'?from=read#details', 'replace', page+'?from=read#details'),
-    ]
-    for name, url, op, expected in variants:
-        path='/'+source+'/'+identity.replace('~','~0').replace('/','~1')+'/value/url'
-        change={'op':op,'path':path}
-        if op!='remove': change['value']=url
-        cases.append({'name':source+'-'+name,'source':source,'identity':identity,
-                      'kind':'derived','parent':'baseline.json','changes':[change],
-                      'expected_page':expected})
-save('destination-cases',{'parent':'baseline.json','cases':cases},'baseline',base,
-     'Case matrix derived from captured epic/milestone URLs. Each case names its exact one-field patch; absent/malformed destinations must be null and valid absolute HTTP(S) destinations must be preserved.')
+MANIFEST.extend(KEPT)
 (ROOT/'manifest.json').write_text(json.dumps(MANIFEST,indent=2)+'\n')

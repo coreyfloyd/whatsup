@@ -9,6 +9,8 @@ const reported = { scope: 'work', sections: [{ label: 'Work', verb: 'closed', it
 const enriched = { scope: 'work', sections: [{ ...reported.sections[0], items: [{ ...reported.sections[0]!.items[0], title: 'Plan Session Status initial build', number: 1, link: 'https://github.com/example/project/issues/1', enrichment: { state: 'present', value: { status: 'closed', labels: ['type/enhancement'], blockers: [], page: 'https://github.com/example/project/issues/1' } } }] }] }
 function setup(on: any) {
   const store = new Map(); const calls: any[] = []; const response = { exitCode: 0, stdout: JSON.stringify({ report: enriched, off_reason: null }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$: any, e: any) => ({ value: store.get(e.key) }))
   on('store.set', (_$: any, e: any) => { store.set(e.key, e.value); return { value: undefined } })
   on('session.cwd', () => ({ value: '/tmp' }))
@@ -49,10 +51,10 @@ describe('GitHub reader bridge', () => {
     const store = new Map<string, any>(); store.set('context-report:session', reported)
     const host: any = { session: { id: async () => 'session' },
       store: { get: async (key: string) => store.get(key), set: async (key: string, value: any) => store.set(key, value) },
-      clock: { every: () => ({ cancel: () => { cancelled++ } }) },
+      clock: { now: async () => 0, every: () => ({ cancel: () => { cancelled++ } }) },
       process: { run: async () => ({ exitCode: 0, stdout: JSON.stringify({ report: enriched, off_reason: null }) }) },
       plugin: { root: '/plugin' }, ui: { invalidate: () => {} } }
-    registerEnrichment(((name: string, ...args: any[]) => { hooks[name] = args.at(-1); return { catch: () => {} } }) as any, false)
+    registerEnrichment(((name: string, ...args: any[]) => { hooks[name] = args.at(-1); return { catch: () => {} } }) as any)
     await hooks['ui.open']!(host, { id: 'session-status' }, async () => {})
     expect(cancelled).toBe(0)
     await hooks['ui.close']!(host, { id: 'session-status' }, async () => {})

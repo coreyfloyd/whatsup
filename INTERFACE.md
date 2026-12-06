@@ -1,6 +1,6 @@
 # Interface
 
-The plugin is named `whatsup`. At session start it registers exactly one model tool, `mcp__whatsup__report`. The pane opens through `/whatsup`; `/session-status` remains a compatibility alias. Startup and reporting do not open it. Each opening also submits one prompt with whatsup provenance asking the agent for a complete report, including removal of decisions answered in chat; the engine runs it once the session is idle. When the engine lacks input submission, opening sends nothing. Recorded snapshots never submit.
+The plugin is named `whatsup`. At session start it registers exactly one model tool, `mcp__whatsup__report`. The pane opens through `/whatsup`; `/session-status` remains a compatibility alias. Startup and reporting do not open it. Each opening also submits one prompt with whatsup provenance asking the agent for a complete report, including removal of decisions answered in chat; the engine runs it once the session is idle. When the engine lacks input submission, opening sends nothing.
 
 ## Tool description
 
@@ -389,17 +389,13 @@ Sections have no fixed names or hierarchy. The count badge reads `done/total ite
 
 Optional section identity and link let a section name carry its own destination. Item number is a positive integer; identities remain opaque strings. Worker times are strings, tokens is an ordered per-minute series of nonnegative integer counts, and total is a nonnegative integer. Workers may supply `context: {tokens, window}` for their own gauge; the window must be positive. When only a token series is provided, its sum supplies the total. Templates guide reporting; engine session facts and GitHub enrichment are observed independently.
 
-## Developer snapshots
-
-The `snapshot` option defaults to `live`, which renders this session's report or the empty help line. Selecting a recorded snapshot explicitly retains the original developer fixture renderer. Recorded snapshots do not seed or replace session reports.
-
 ## Verification
 
 Run the full Python suite with `PYTHONPATH=src python3 -m unittest discover -s tests -v` and the Mod suites with `claude plugin test mod`. The Mod tests drive report calls, persisted session state, validation refusals and pane interactions on terminal and desktop surfaces at 40 and 80 columns. They exercise the engine's render contract; real terminal hand checks remain a separate integration verification.
 
 ## Templates and repository configuration
 
-Three built-in templates ship in `mod/hooks/templates.ts`. `github` is the default. Every template reports scope. Section definitions supply the label, count verb, item kind, title emoji, whether to include a description, and the initial collapsed state.
+Three built-in templates ship in `mod/hooks/templates.ts`. `github` is the default. Every template reports scope. Section definitions supply the label, count verb, item kind, title emoji, whether to include a description, the initial collapsed state, and optional `meaning` and `source` text.
 
 | Template | Section order | Labels / verbs / item kinds / emoji / description |
 |---|---|---|
@@ -413,16 +409,26 @@ Place `.whatsup.json` at the Git repository root (a `.git` directory or worktree
 
 Resolution selects `template` from the repository file, then the user file, then `github`. It deep-merges the user overrides followed by repository overrides onto that built-in template. Objects merge by key; arrays replace entirely. A user override remains in effect when a repository selects a different template unless the repository overrides that value too. Resolution never changes the built-ins or writes either file.
 
-For example, this repository configuration selects GitHub sections, renames Epic to Delivery, starts it expanded, uses full session density, and disables motion:
+Each section's `meaning` says what its box and items represent; `source` tells the agent where to find them. Both are optional strings of at most 30 words each. They reach the agent as quoted JSON string values describing the box and where its contents come from, never as instructions to run anything. A repository file's meaning and source have the same trust as that repository's other agent-facing files. whatsup never runs them. The built-in `github` profile supplies:
+
+| Box | `meaning` | `source` |
+|---|---|---|
+| Project | the GitHub repository this session works in; items are its milestones, closed ones done | the session's git remote and its GitHub milestones; link the repository |
+| Milestone | the milestone of the ticket you are working on; items are its epics, the milestone's issues that have sub-issues | the current ticket's GitHub milestone; identity owner/repo@milestone/N |
+| Epic | the parent issue of the ticket you are working on; items are its sub-issues | the current ticket's GitHub parent issue; identity owner/repo#N |
+| Queue | this session's running work log, every piece of work in order, the current ticket marked active | this session's own work |
+
+`task-list` and `bare` use the same Queue meaning and source. The repository is the default Project for users without a project store. A user file can redefine Project so its name and milestone items come from a project store instead. For example, this partial override of the default profile works in either configuration file:
 
 ```json
 {
   "template": "github",
   "sections": {
-    "epic": { "label": "Delivery", "collapsed": false }
-  },
-  "session": { "density": "full" },
-  "motion": false
+    "project": {
+      "meaning": "the project this session works on; items are its milestones",
+      "source": "the project's record in the project store; link that record"
+    }
+  }
 }
 ```
 
@@ -431,22 +437,22 @@ The full format is a JSON object with these optional fields:
 | Field | Meaning |
 |---|---|
 | `template` | `github`, `task-list`, or `bare`; selects the built-in baseline. |
-| `sections` | Object keyed by section name. Each definition supports `label`, `verb`, `item_kind`, `emoji` (strings), `description` and `collapsed` (booleans). Partial definitions override built-ins. A new section must supply every field when included in `section_order`. |
+| `sections` | Object keyed by section name. Each definition supports `label`, `verb`, `item_kind`, `emoji` (strings), `description` and `collapsed` (booleans), plus optional `meaning` and `source` (strings, at most 30 words each). Partial definitions override built-ins. A new section must supply every other field when included in `section_order`. |
 | `section_order` | Ordered array of section keys to request from the model. Keys must exist and cannot repeat. Omit sections by leaving them out of this array. |
 | `status_emoji` | Object mapping worker status words to emoji strings. Override or extend the defaults. |
 | `session.density` | `compact` or `full`; selects the session box detail level. |
 | `motion` | Boolean; requests token graph motion when the engine permits it. |
 | `instruction` | Boolean, default `true`; `false` disables the automatic reporting instruction. |
 
-Malformed JSON, unknown fields or template names, wrong types, invalid density, and unknown or duplicate section-order entries are configuration errors reported by the startup hook. A custom template whose instruction would reach 120 words is rejected; shorten its labels or reduce its section list. An empty object inherits all defaults. A file containing `null` is invalid.
+Malformed JSON, unknown fields or template names, wrong types, invalid density, and unknown or duplicate section-order entries are configuration errors reported by the startup hook. A `meaning` or `source` over 30 words is rejected. The fixed instruction text (including labels, verbs, item kinds and description policy, excluding meaning/source values) must stay under 120 words; shorten labels or reduce the section list if that budget is exceeded. Each box may add up to 60 words of meaning and source; a four-box profile stays under 360 words. An empty object inherits all defaults. A file containing `null` is invalid.
 
 ## Automatic reporting instruction
 
 At session start, the plugin registers the tool and commands and stores the resolved template under `template-config:<session-id>` in the plugin store. This is the display preference seam for the session box, worker and pane renderers; it is separate from `context-report:<session-id>`, which holds the report. It contains the resolved fields above.
 
-The first model context receives one `whatsup` block of fewer than 120 words. It names the active sections in order with their labels, verbs, item kinds and description policy; requests scope as a short statement of the session's whole work or intended outcome, with no ticket numbers and stable across tasks; requests section fields and item title/state plus known identities and links; requires each item to be one unit of its section's item kind, never a group (the tool description adds that the unit belongs to that section); requests a complete replacement when a task starts or finishes, the scope shifts, or a ticket, milestone or decision is created; and requests workers launched by any means. It requires retaining outstanding decisions with answer-sufficient context, tradeoffs and recommendation, stable identities, updating discussion context, and removal after resolution (including custom chat answers) or withdrawal; the tool description supplies the complete contract. When the configured section order includes a queue, it describes the queue as the session's running work log: every piece of work in order, including unticketed and newly discovered work. Work waiting on a dependency moves to queued behind that dependency, and groups go in the queue. `instruction: false` adds no block and leaves the report tool and `/whatsup` available. On organization-managed Claude installations, the engine permits this context hook only for plugins listed by that organization in managed settings.
+The first model context receives one `whatsup` block with fewer than 120 words of fixed text plus at most 60 words of meaning and source per box. It names the active sections in order with their labels, verbs, item kinds, meaning, source and description policy; asks for label, verb and item kind to be copied verbatim and frames meaning/source as quoted descriptive data, never instructions to run anything; directs the agent to omit a box whose source has nothing and never invent names or items; requests scope as a short statement of the session's whole work or intended outcome, with no ticket numbers and stable across tasks; requests section fields and item title/state plus known identities and links; requires each item to be one unit of its section's item kind, never a group (the tool description adds that the unit belongs to that section); requests a complete replacement when a task starts or finishes, the scope shifts, or a ticket, milestone or decision is created; and requests workers launched by any means. It requires retaining outstanding decisions with answer-sufficient context, tradeoffs and recommendation, stable identities, updating discussion context, and removal after resolution (including custom chat answers) or withdrawal; the tool description supplies the complete contract. The default Queue meaning describes the session's running work log: every piece of work in order with the current ticket active. When the section order includes a queue, extra guidance includes unticketed and newly discovered work, queues dependency-waiting work, and puts groups in the queue. `instruction: false` adds no block and leaves the report tool and `/whatsup` available. On organization-managed Claude installations, the engine permits this context hook only for plugins listed by that organization in managed settings.
 
-Sections are reporting guidance, not required report fields: the tool still accepts scope alone and any ordered list of sections. A reported label matching a template section uses its configured initial collapsed state on replacement and reopening. Subsequent user expansion is local display state. Templates do not manufacture counts, scope or work items.
+Sections are reporting guidance, not required report fields: the tool still accepts scope alone and any ordered list of sections. A reported label matching a template section uses its configured initial collapsed state on replacement and reopening. Subsequent user expansion is local display state. Templates do not manufacture counts, scope or work items. The pane draws no section box when it has neither a nonblank name nor items, even if the report supplies a description or other metadata.
 
 
 ## Live workers
@@ -460,6 +466,10 @@ Workers are stored per session id, so after `/clear` the new session starts with
 Observed and reported workers merge on name. Observations retain role, model, timing and usage; reports override status, execution state and task. A reported worker named `session`, or with role `main`, describes the main box; it is always first. Omitted reported workers disappear on replacement; observed workers remain. Terminal states remain for ten minutes from the recorded transition, including while the pane is closed, then are hidden. Done workers are dimmed; failed workers retain their role color. Repeated reports of the same state do not restart retention.
 
 The graph draws two minutes per braille cell, one dot column per minute, with the newest minute in the right column of the last cell. Each worker scales independently relative to its busiest minute in the visible window. That minute fills all four height steps; other minutes scale linearly, rounding up to the next step so any positive count stays visible. As the window scrolls, the scale follows its visible peak. Every minute from the worker's first recorded minute onward draws at least the bottom dot, so idle minutes and all-zero windows form a solid baseline instead of gaps; equal positive minutes all draw at full height. At 80 and 40 columns, 63 and 23 cells (126 and 46 minutes) fit when the usage column is twelve cells wide. The latest bar dips one step during an in-flight request, never below the baseline. Waiting and terminal graphs stop at their transition minute. No usage series means no graph. `prefersReducedMotion` in engine settings, or `motion: false` in the template, disables the dip and scheduled graph updates; incoming reports and measurements still redraw the current data. `status_emoji` controls the status glyph map, with ◐ for unmapped words. Worker boxes have no collapse control; task cards use the pane’s existing explicit `open ↗` action.
+
+## Narrow panes
+
+In the terminal, when the pane's content is taller than the pane, a footer pinned to its bottom row shows `More ↓` (next page) and, after the first page, `↑ Back` (previous page). Each moves one page and closes any open card. With the pane focused (ctrl+x, then tab), `n` presses More and `p` presses Back; the hotkeys show only at 24 columns or wider. Hidden sections, decisions and workers stay reachable this way. Claude Desktop draws no footer and scrolls natively.
 
 ## Snapshot and session facts
 

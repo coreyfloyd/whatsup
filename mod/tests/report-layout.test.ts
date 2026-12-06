@@ -84,7 +84,7 @@ describe('report boundaries', () => {
     expect(decisionVersion({ ...decision, recommendation: { ...decision.recommendation, reason: 'Changed' } })).not.toBe(decisionVersion(decision))
   })
   for (const columns of [40, 80]) test(`one top spacer in populated, named and unavailable sections at ${columns}`, () => {
-    for (const variant of [{ ...section, name: 'Public release' }, { ...section, description: 'Read the supplied brief' },
+    for (const variant of [{ ...section, name: 'Public release' }, { ...section, name: 'Instructions', description: 'Read the supplied brief' },
       { ...section, items: [{ title: 'Read the brief', state: 'active' as const }] },
       { ...section, name: 'Public release', enrichment: { state: 'unavailable' as const, reason: 'GitHub read timed out' } }]) {
       for (const expanded of [[], [0]]) {
@@ -98,18 +98,18 @@ describe('report boundaries', () => {
       }
     }
   })
-  test('sections without a name, description or items produce no rows, even when expanded', () => {
+  test('sections without a name or items produce no rows, even when expanded', () => {
     for (const columns of [58, 80]) for (const expanded of [[], [0, 1, 2]]) {
       const lines = reportLines({ scope: 'Read the brief', sections: [
         section,
-        { ...section, name: '', description: '', items: [] },
+        { ...section, name: '', description: 'Description alone is not a box', items: [] },
         { ...section, enrichment: { state: 'unavailable', reason: 'GitHub read timed out' } },
       ] }, columns, expanded)
       expect(lines.map(line => line.key)).toEqual(['scope'])
     }
   })
   test('empty sections retain boxes and expanded content without counts or bars', () => {
-    const lines = reportLines({ scope: 'Read the brief', sections: [{ ...section, description: 'Read the supplied brief' }] }, 40, [0])
+    const lines = reportLines({ scope: 'Read the brief', sections: [{ ...section, name: 'Instructions', description: 'Read the supplied brief' }] }, 40, [0])
     expect(lines.map(text).join('\n')).toContain('Read the supplied brief')
     expect(lines.map(text).join('\n')).toContain('tasks')
     expect(lines.some(line => line.badge || line.key.endsWith('-bar'))).toBe(false)

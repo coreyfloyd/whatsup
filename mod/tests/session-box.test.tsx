@@ -18,6 +18,8 @@ function host(on: On, density: string | undefined, worktree: boolean, pr: boolea
   on('env.get', () => ({ value: undefined }))
   on('fs.exists', (_$, e) => ({ value: e.path === `${folder}/.git` || (density !== undefined && e.path === `${folder}/.whatsup.json`) }))
   on('fs.read', () => ({ value: JSON.stringify({ session: { density } }) }))
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))

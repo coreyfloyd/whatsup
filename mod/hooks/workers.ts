@@ -1,3 +1,4 @@
+import { sessionKey, writeSession } from './session-store'
 import { CHOSEN, workerStyle } from './chosen-style'
 import type { CoreEngineInterface, On, Timer } from 'claude-code'
 import type { Worker, ContextReport } from './report'
@@ -10,7 +11,7 @@ import type { Part } from './layout'
 
 export type LiveWorker = Omit<Worker, 'tokens' | 'context'> & { id?: string; started: number; changed: number; minutes: Record<number, number>; context?: { tokens: number; window?: number }; inFlight?: boolean; listed?: string }
 type WorkerStore = { observed: LiveWorker[]; merged: LiveWorker[] }
-export const workersKey = (session: string) => `workers:${session}`
+export const workersKey = sessionKey('workers')
 const terminal = (w: Pick<Worker, 'state'>) => w.state === 'done' || w.state === 'failed'
 const timestamp = (value: string | undefined, fallback: number) => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : fallback
 
@@ -113,7 +114,7 @@ async function mutate($: CoreEngineInterface, change: (data: WorkerStore, now: n
   const task = previous.catch(() => {}).then(async () => {
     const data = await $.store.get(workersKey(session)) as WorkerStore | undefined ?? { observed: [], merged: [] }
     change(data, await $.clock.now())
-    await $.store.set(workersKey(session), data)
+    await writeSession($, session, workersKey(session), data)
     if (invalidate) $.ui.invalidate('ui.render')
   })
   pending.set(session, task)
@@ -158,8 +159,7 @@ export async function paneWorkers($: CoreEngineInterface, now: number): Promise<
 export async function reducedMotion($: CoreEngineInterface): Promise<boolean> {
   try { const settings = await $.settings.read(); return settings.prefersReducedMotion === true } catch { return false }
 }
-export function registerWorkers(on: On, recorded: boolean) {
-  if (recorded) return
+export function registerWorkers(on: On) {
   const timers = new Map<string, Timer>()
   on('agent.spawn', async ($, e, next) => {
     const started = await $.clock.now()

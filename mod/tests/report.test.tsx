@@ -16,6 +16,8 @@ function host(on: On) {
   const tools: Record<string, unknown>[] = []
   const store = new Map<string, unknown>()
   on('tool.register', (_$, e) => { tools.push(e); return { value: { tool: `mcp__whatsup__${e.name}` } } })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
   on('env.get', () => ({ value: undefined }))
@@ -60,6 +62,41 @@ function nodes(node: unknown): Node[] {
 }
 
 describe('context report', () => {
+  for (const surface of ['terminal', 'desktop'] as const) test(`decision numbers persist across complete reports, reopening and resume on ${surface}`, async ($, on) => {
+    const h = host(on); await start($)
+    const second = { ...decision, identity: 'second' }
+    const third = { ...decision, identity: 'third' }
+    const publish = (decisions: typeof decision[]) => report($, { scope: 'Design pending decisions', decisions })
+    await publish([decision, second])
+    let ui = await mount($, surface)
+    expect(await drawn(ui)).toContain('Decision 1')
+    expect(await drawn(ui)).toContain('Decision 2')
+    await publish([second])
+    expect(await drawn(ui)).toContain('Decision 2')
+    expect(await drawn(ui)).not.toContain('Decision 1')
+    await publish([third, second])
+    let tree = await paneTree(ui)
+    expect(text(nodes(tree).find(n => n.props?.key === 'line-decision-0'))).toContain('Decision 3')
+    expect(text(nodes(tree).find(n => n.props?.key === 'line-decision-1'))).toContain('Decision 2')
+    await publish([{ ...second, context: second.context + ' Revised.' }])
+    expect(await drawn(ui)).toContain('Decision 2')
+    await ui.unmount(); ui = await mount($, surface)
+    expect(await drawn(ui)).toContain('Decision 2')
+    await ui.unmount(); await start($); ui = await mount($, surface)
+    expect(await drawn(ui)).toContain('Decision 2')
+    await report($, { scope: 'Design pending decisions' })
+    await publish([{ ...decision, identity: '__proto__' }])
+    expect(await drawn(ui)).toContain('Decision 4')
+    await publish([second])
+    expect(await drawn(ui)).toContain('Decision 2')
+    await ui.unmount()
+    h.session('another-session'); await start($); await publish([second])
+    ui = await mount($, surface)
+    expect(await drawn(ui)).toContain('Decision 1')
+    expect(await drawn(ui)).not.toContain('Decision 2')
+    await ui.unmount()
+  })
+
   for (const surface of ['terminal', 'desktop'] as const) {
     for (const columns of [40, 58, 80]) test(`discussion is explicit, preserves provenance and permits later answering at ${columns} on ${surface}`, async ($, on) => {
       host(on); const inputs: any[] = []
@@ -441,37 +478,36 @@ describe('context report', () => {
       expect(await ui.find({ key: 'send-decision-0' })).toBeUndefined()
     })
   }
-  for (const surface of ['terminal', 'desktop'] as const) {
-    test(`narrow decision states and controls fit native ${surface} rows`, async ($, on) => {
+  // One test per width: the full sweep in one test ran past bun's 5 s timeout on CI runners (#99).
+  for (const surface of ['terminal', 'desktop'] as const) for (const columns of [6, 7, 8, 9, 19, 20, 23, 24]) {
+    test(`narrow decision states and controls fit native ${surface} rows at ${columns} columns`, async ($, on) => {
       const h = host(on); await start($)
       await report($, { scope: 'Design pending decisions', decisions: [decision] })
-      for (const columns of [6, 7, 8, 9, 19, 20, 23, 24]) {
-        const ui = await mount($, surface, columns)
-        for (const status of ['pending', 'sending', 'sent', 'unconfirmed', 'failed'] as const) {
-          h.store.set(answersKey('report-session'), { [decision.identity]: {
-            version: decisionVersion(decision), selected: decision.options[0]!.identity,
-            ...(status === 'pending' ? {} : { receipt: { attempt: 'width-check', option: decision.options[0], status, reason: 'Policy refused this input' }, discussion: { attempt: 'discussion-width', status, reason: 'Policy refused this input' } }),
-          } })
-          await ui.redraw()
-          // Reopening collapses; expanded variants also cover every option/action row.
-          await $.command.run({ command: 'whatsup', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 140 } })
-          if (status === 'sent') { expect(await ui.find({ key: 'expand-decision-0' })).toBeUndefined(); continue }
-          for (const expanded of [false, true]) {
-            if (expanded) await ui.press({ key: 'expand-decision-0' })
-            const tree = await paneTree(ui)
-            for (const row of tree.children.filter((n: Node) => /^(line|hide)-decision-/.test(String(n.props?.key)))) {
-              const hotkeys = nodes(row).filter(n => n.props?.hotkey).length
-              expect(cells(text(row)) + hotkeys * 3 <= columns, `${columns}, ${status}, ${row.props.key}: ${text(row)}`).toBe(true)
-            }
-            if (expanded && (status === 'pending' || status === 'failed')) {
-              expect(await ui.find({ key: 'select-decision-0-0' })).toBeDefined()
-              expect(await ui.find({ key: 'clear-decision-0' })).toBeDefined()
-              expect(await ui.find({ key: 'send-decision-0' })).toBeDefined()
-            }
+      const ui = await mount($, surface, columns)
+      for (const status of ['pending', 'sending', 'sent', 'unconfirmed', 'failed'] as const) {
+        h.store.set(answersKey('report-session'), { [decision.identity]: {
+          version: decisionVersion(decision), selected: decision.options[0]!.identity,
+          ...(status === 'pending' ? {} : { receipt: { attempt: 'width-check', option: decision.options[0], status, reason: 'Policy refused this input' }, discussion: { attempt: 'discussion-width', status, reason: 'Policy refused this input' } }),
+        } })
+        await ui.redraw()
+        // Reopening collapses; expanded variants also cover every option/action row.
+        await $.command.run({ command: 'whatsup', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 140 } })
+        if (status === 'sent') { expect(await ui.find({ key: 'expand-decision-0' })).toBeUndefined(); continue }
+        for (const expanded of [false, true]) {
+          if (expanded) await ui.press({ key: 'expand-decision-0' })
+          const tree = await paneTree(ui)
+          for (const row of tree.children.filter((n: Node) => /^(line|hide)-decision-/.test(String(n.props?.key)))) {
+            const hotkeys = nodes(row).filter(n => n.props?.hotkey).length
+            expect(cells(text(row)) + hotkeys * 3 <= columns, `${columns}, ${status}, ${row.props.key}: ${text(row)}`).toBe(true)
+          }
+          if (expanded && (status === 'pending' || status === 'failed')) {
+            expect(await ui.find({ key: 'select-decision-0-0' })).toBeDefined()
+            expect(await ui.find({ key: 'clear-decision-0' })).toBeDefined()
+            expect(await ui.find({ key: 'send-decision-0' })).toBeDefined()
           }
         }
-        await ui.unmount()
       }
+      await ui.unmount()
     })
   }
   test('reads the arguments the engine spreads beside its own keys', async () => {
@@ -605,10 +641,10 @@ describe('context report', () => {
       host(on)
       const empty = { label: section.label, verb: section.verb, item_kind: section.item_kind }
       const named = { ...empty, name: section.name, items: [] }
-      const described = { ...empty, description: section.description }
+      const described = { ...empty, name: 'Instructions', description: section.description }
       await start($)
       for (const surface of ['terminal'] as const) {
-        await report($, { scope: 'Public release', sections: [empty, named, { ...empty, name: '', description: '', items: [] }, section, empty, described] })
+        await report($, { scope: 'Public release', sections: [empty, named, { ...empty, name: '', description: '', items: [] }, section, { ...empty, description: 'Hidden description-only section' }, described] })
         const props = { title: 'whatsup', bodyColumns: columns, isFocused: true, placement, scroll: { offset: 0, bodyRows: 14 }, view: {} }
         const ui = await $.ui.mount({ plugin: 'whatsup', surface, component: 'Pane', requestId: 'session-status', props,
           viewport: { columns: columns + 40, rows: 46, isFullscreen: placement === 'dock' } })

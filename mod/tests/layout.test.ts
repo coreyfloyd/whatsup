@@ -1,23 +1,29 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { FOOTER, NO_PAGE, OPEN_LABEL, barCells, clip, fitCard, paneLines, placeCard, wrap } from '../hooks/layout'
+import { OPEN_LABEL, clip, fitCard, placeCard, wrap } from '../hooks/layout'
 import { cells } from '../hooks/session-facts'
-import { SNAPSHOTS } from '../hooks/snapshots'
+
+const NO_PAGE = 'No page'
+// Cards of every shape the pane shows: short, long, wide words, checklists and wide characters.
+const CARDS: { head: string; details: string[] }[] = [
+  { head: OPEN_LABEL, details: ['Project: Build the public release', 'Scope: Ship the plugin', 'Progress sets shown: Milestone, Epic'] },
+  { head: NO_PAGE, details: ['Epic: example/project#12', 'Progress: 0/3 closed', "Couldn't load epic details"] },
+  { head: OPEN_LABEL, details: ['example/project#7 Retire the recorded pane', 'Requested outcome: Not recorded', 'Acceptance criteria:', '- [ ] Each progress set reports N closed of M, counting a ticket as closed for any close reason.', '- [x] https://github.com/example/project/issues/1234567', 'Status: open · status/active', 'Blockers: none'] },
+  { head: NO_PAGE, details: ['文'.repeat(40), '🌿 report '.repeat(12)] },
+  { head: OPEN_LABEL, details: Array.from({ length: 30 }, (_, index) => `line ${index}`) },
+]
 
 describe('card placement', () => {
-  test('every card of every snapshot stays inside the pane window, its head line first and whole', () => {
-    for (const [name, entry] of Object.entries(SNAPSHOTS)) {
+  test('every card stays inside the pane window, its head line first and whole', () => {
+    CARDS.forEach(({ head, details }, card) => {
       for (const [columns, windowRows] of [[110, 50], [72, 30], [40, 12], [24, 8], [12, 4], [8, 3], [6, 2]] as const) {
-        const lines = paneLines(entry.snapshot, name, columns - 2)
-        lines.forEach((line, row) => {
-          if (!line.item) return
-          const head = line.item.page === null ? NO_PAGE : OPEN_LABEL
+        for (let row = 0; row < 16; row++) {
           for (const offset of [0, Math.max(0, row - windowRows + 1), row]) {
             if (row < offset || row >= offset + windowRows) continue
-            const box = placeCard(head, line.item.details, row, offset, windowRows, columns)
+            const box = placeCard(head, details, row, offset, windowRows, columns)
             const height = box.lines.length + (box.bordered ? 2 : 0)
             const first = row - offset + box.top
-            const where = `${name} ${line.item.key} ${columns}x${windowRows} offset ${offset}`
+            const where = `card ${card} row ${row} ${columns}x${windowRows} offset ${offset}`
             expect(first >= 0, `${where} starts inside`).toBe(true)
             expect(first + height <= windowRows, `${where} ends inside`).toBe(true)
             expect(box.width <= columns, `${where} fits across`).toBe(true)
@@ -25,9 +31,9 @@ describe('card placement', () => {
             for (const text of box.lines) expect(text.length <= inner, `${where} line fits`).toBe(true)
             if (inner >= head.length) expect(box.lines[0], `${where} head`).toBe(head)
           }
-        })
+        }
       }
-    }
+    })
   })
 
   test('a card sits below its item when it fits, above when only that fits', () => {
@@ -58,19 +64,6 @@ describe('card placement', () => {
     expect(fitCard(['a', 'b'], 2)).toEqual(['a', 'b'])
     expect(fitCard(['a', 'b', 'c', 'd'], 3)).toEqual(['a', 'b', '… 2 more lines'])
     expect(fitCard(['a', 'b', 'c', 'd'], 3, 8)).toEqual(['a', 'b', '… 2 more'])
-  })
-
-  test('no detail names a page: the head line carries it', () => {
-    for (const [name, entry] of Object.entries(SNAPSHOTS)) {
-      for (const line of paneLines(entry.snapshot, name, 70)) {
-        if (line.item) expect(line.item.details.some(text => /^Page:|No page|https?:/.test(text)), `${name} ${line.item.key}`).toBe(false)
-      }
-    }
-  })
-
-  test('the footer explains both markers', () => {
-    expect(FOOTER).toContain('▸')
-    expect(FOOTER).toContain('↗')
   })
 })
 
@@ -103,14 +96,5 @@ describe('text', () => {
   test('clip folds newlines and marks the cut', () => {
     expect(clip('a\nb', 10)).toBe('a b')
     expect(clip('abcdef', 4)).toBe('abc…')
-  })
-})
-
-describe('bars', () => {
-  test('the fill is full only when every ticket is closed and shows any closed ticket', () => {
-    expect(barCells(0, 4, 8)).toBe('░░░░░░░░')
-    expect(barCells(1, 40, 8)).toBe('█░░░░░░░')
-    expect(barCells(39, 40, 8)).toBe('███████░')
-    expect(barCells(4, 4, 8)).toBe('████████')
   })
 })

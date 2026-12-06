@@ -8,7 +8,7 @@ import { cells } from './session-facts'
 import type { Item, Part } from './layout'
 import type { EnrichedReport, EnrichedSection } from './enrichment'
 
-export type ReportLine = { key: string; parts: Part[]; item?: Item; marker?: string; expand?: number; decision?: { identity: string; version: string; hotkey?: string }; action?: { identity: string; version: string; kind: 'select' | 'clear' | 'send' | 'discuss'; option?: string; hotkey?: string }; prefix?: string; suffix?: string; badge?: string; unavailable?: boolean; dim?: boolean; accent?: string; background?: string }
+export type ReportLine = { key: string; parts: Part[]; item?: Item; marker?: string; expand?: number; decision?: { identity: string; version: string; number: number; hotkey?: string }; action?: { identity: string; version: string; kind: 'select' | 'clear' | 'send' | 'discuss'; option?: string; hotkey?: string }; prefix?: string; suffix?: string; badge?: string; unavailable?: boolean; dim?: boolean; accent?: string; background?: string }
 export const EMPTY_REPORT = 'Waiting for the agent’s first report'
 const glyph = { done: '✓', active: '◐', queued: '○' }
 
@@ -20,7 +20,7 @@ export function sectionCounts(section: EnrichedSection) {
   const active = items.filter(item => item.state === 'active').length
   return { done, active, total: items.length, percent: items.length ? Math.round(100 * done / items.length) : 0 }
 }
-export function reportLines(report: EnrichedReport | null, columns: number, expanded: number[] = [], offReason?: string | null, config: Template = TEMPLATES.github!, expandedDecision?: string | null, answers: AnswerStates = {}, inputAvailable = true, native = false): ReportLine[] {
+export function reportLines(report: EnrichedReport | null, columns: number, expanded: number[] = [], offReason?: string | null, config: Template = TEMPLATES.github!, expandedDecision?: string | null, answers: AnswerStates = {}, inputAvailable = true, native = false, decisionNumbers: Record<string, number> = {}): ReportLine[] {
   const clip = native ? (text: string, _width: number) => text : terminalClip
   const wrap = native ? (text: string, _width: number) => [text] : terminalWrap
   const lines: ReportLine[] = []
@@ -34,13 +34,14 @@ export function reportLines(report: EnrichedReport | null, columns: number, expa
     const state = Object.hasOwn(answers, decision.identity) && answers[decision.identity]?.version === version ? answers[decision.identity] : undefined
     const receipt = state?.receipt
     // Accepted answers stay hidden for this version, even if the agent keeps
-    // reporting it. Remaining cards keep their report index as their number.
+    // reporting it. Numbers come from the session’s persisted identity sequence.
     if (receipt?.status === 'sent') continue
     const locked = receipt && receipt.status !== 'failed'
     const open = expandedDecision === version && !locked
     const accent = CHOSEN.decision
     const inner = Math.max(1, columns - 4)
-    const heading = `${open ? '▾' : '▸'} Decision ${index + 1}`
+    const number = Object.hasOwn(decisionNumbers, decision.identity) ? decisionNumbers[decision.identity]! : index + 1
+    const heading = `${open ? '▾' : '▸'} Decision ${number}`
     const status = receipt?.status === 'unconfirmed' ? 'UNCONFIRMED' : receipt?.status === 'sending' ? 'SENDING' : 'ANSWER NEEDED'
     const compact = !native && columns < 24
     const hotkey = !compact && !lines.some(line => line.decision) ? 'd' : undefined
@@ -49,7 +50,7 @@ export function reportLines(report: EnrichedReport | null, columns: number, expa
     // Narrow headers keep a complete textual status instead of forcing the
     // title, frame and long status into a width smaller than their fixed cost.
     const title = compact ? compactStatus : clip(heading, Math.max(1, columns - cells(status) - 7 - shortcutCells))
-    lines.push({ key, prefix: compact ? '' : '┌─ ', parts: [{ text: title, bold: true, color: accent }], suffix: compact ? '' : ' ' + '─'.repeat(Math.max(0, columns - cells(title) - cells(status) - 7 - shortcutCells)) + ` ${status} ┐`, accent, decision: { identity: decision.identity, version, hotkey } })
+    lines.push({ key, prefix: compact ? '' : '┌─ ', parts: [{ text: title, bold: true, color: accent }], suffix: compact ? '' : ' ' + '─'.repeat(Math.max(0, columns - cells(title) - cells(status) - 7 - shortcutCells)) + ` ${status} ┐`, accent, decision: { identity: decision.identity, version, number, hotkey } })
     const row = (name: string, value = '', color?: string, bold = false) => wrap(value, inner).forEach((text, i) => lines.push({
       key: `${key}-${name}-${i}`, prefix: '│ ', parts: [{ text, color, bold }], suffix: ' '.repeat(Math.max(0, inner - cells(text))) + ' │', accent,
     }))
@@ -98,7 +99,7 @@ export function reportLines(report: EnrichedReport | null, columns: number, expa
     lines.push({ key: `${key}-bottom`, parts: [{ text: '└' + '─'.repeat(Math.max(0, columns - 2)) + '┘', color: accent }], accent })
   }
   for (const [index, section] of (report.sections ?? []).entries()) {
-    if (!section.name && !section.description && !section.items?.length) continue
+    if (!section.name?.trim() && !section.items?.length) continue
     const key = `section-${index}`
     const definitionKey = Object.keys(config.sections).find(key => config.sections[key]!.label === section.label)
     const definition = definitionKey ? config.sections[definitionKey] : undefined

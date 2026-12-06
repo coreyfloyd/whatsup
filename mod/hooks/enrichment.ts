@@ -1,3 +1,4 @@
+import { sessionKey, writeSession } from './session-store'
 import type { CoreEngineInterface, On, Timer } from 'claude-code'
 import type { ContextReport, ReportItem, ReportSection } from './report'
 import { REPORT_TOOL, reportError, reportKey } from './report'
@@ -7,7 +8,7 @@ export type EnrichedItem = ReportItem & { enrichment?: Enrichment }
 export type EnrichedSection = Omit<ReportSection, 'items'> & { items?: EnrichedItem[]; enrichment?: Enrichment; counts?: { done: number; active: number; total: number } }
 export type EnrichedReport = Omit<ContextReport, 'sections'> & { sections?: EnrichedSection[] }
 export type EnrichedSnapshot = { report: EnrichedReport; off_reason: string | null; input: string }
-export const enrichmentKey = (session: string) => `github-enrichment:${session}`
+export const enrichmentKey = sessionKey('github-enrichment')
 
 const githubIdentity = (value?: string) => !!value && /^[^/\s]+\/[^/#@\s]+(?:#[1-9]\d*|@milestone\/[1-9]\d*)$/.test(value)
 function unavailable(report: ContextReport): EnrichedReport {
@@ -61,38 +62,36 @@ async function refresh($: CoreEngineInterface, session: string, versions: Map<st
       }
     } catch { /* Do not display stderr or exception text: they may contain credentials. */ }
     if (versions.get(session) !== version || JSON.stringify(await $.store.get(reportKey(session))) !== input) return
-    await $.store.set(enrichmentKey(session), snapshot)
+    await writeSession($, session, enrichmentKey(session), snapshot)
     $.ui.invalidate('ui.render')
   }
 
 /** Each open pane owns one timer; closing it stops reads and cancels the timer. */
-export function registerEnrichment(on: On, recorded: boolean, issueKinds = 'tickets,issues,epics') {
+export function registerEnrichment(on: On, issueKinds = 'tickets,issues,epics') {
   const shown = new Map<string, Timer>()
   const versions = new Map<string, number>()
   const issue_kinds = issueKinds.split(',').map(kind => kind.trim()).filter(Boolean)
-  if (!recorded) {
-    on('tool.call', { tool: REPORT_TOOL }, async ($, e, next) => {
-      const result = await next(e)
+  on('tool.call', { tool: REPORT_TOOL }, async ($, e, next) => {
+    const result = await next(e)
+    const session = await $.session.id()
+    if (shown.has(session)) await refresh($, session, versions, issue_kinds)
+    return result
+  })
+  on('ui.open', async ($, e, next) => {
+    if (e.id !== 'session-status') return next(e)
+    const session = await $.session.id()
+    shown.get(session)?.cancel()
+    const timer = $.clock.every(60000, () => { void refresh($, session, versions, issue_kinds) })
+    shown.set(session, timer)
+    await refresh($, session, versions, issue_kinds)
+    return next(e)
+  })
+  on('ui.close', async ($, e, next) => {
+    if (e.id === 'session-status') {
       const session = await $.session.id()
-      if (shown.has(session)) await refresh($, session, versions, issue_kinds)
-      return result
-    })
-    on('ui.open', async ($, e, next) => {
-      if (e.id !== 'session-status') return next(e)
-      const session = await $.session.id()
-      shown.get(session)?.cancel()
-      const timer = $.clock.every(60000, () => { void refresh($, session, versions, issue_kinds) })
-      shown.set(session, timer)
-      await refresh($, session, versions, issue_kinds)
-      return next(e)
-    })
-    on('ui.close', async ($, e, next) => {
-      if (e.id === 'session-status') {
-        const session = await $.session.id()
-        shown.get(session)?.cancel(); shown.delete(session)
-        versions.set(session, (versions.get(session) ?? 0) + 1)
-      }
-      return next(e)
-    })
-  }
+      shown.get(session)?.cancel(); shown.delete(session)
+      versions.set(session, (versions.get(session) ?? 0) + 1)
+    }
+    return next(e)
+  })
 }

@@ -118,7 +118,9 @@ class ReleaseSigningTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('OK', result.stdout)
 
-        tracked = subprocess.run(['git', 'ls-files'], cwd=repo, text=True, capture_output=True, check=True)
+        # Private-only paths marked export-ignore in .gitattributes are left out (RELEASING.md).
+        tracked = subprocess.run(['git', 'ls-files', '--', '.', ':(exclude,attr:export-ignore)'],
+                                 cwd=repo, text=True, capture_output=True, check=True)
         with tarfile.open(archive) as tar:
             files = sorted(m.name for m in tar.getmembers() if not m.isdir())
         self.assertEqual(files, sorted('whatsup/' + name for name in tracked.stdout.splitlines()))
@@ -158,6 +160,71 @@ class ReleaseSigningTest(unittest.TestCase):
         with open(archive, 'ab') as handle:
             handle.write(b'x')
         self.assertNotEqual(self.verify(archive, keyring, key).returncode, 0)
+
+    def test_unsigned_build_needs_no_key_and_removes_a_stale_signature(self):
+        repo = self.sandbox_repo('repo')
+        out = self.tmp / 'dist'
+        out.mkdir()
+        archive = out / f'whatsup-{version()}.tar.gz'
+        Path(f'{archive}.asc').write_text('stale\n')
+        env = {k: v for k, v in os.environ.items() if k != 'WHATSUP_GPG_KEY'}
+        env['GNUPGHOME'] = self.home
+        result = subprocess.run(['bash', str(ROOT / 'scripts/build-release.sh'), str(out), '--unsigned'],
+                                text=True, capture_output=True, env=env, cwd=repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(archive.is_file())
+        self.assertFalse(Path(f'{archive}.asc').exists())
+        listed = Path(f'{archive}.sha256').read_text().split()
+        self.assertEqual(listed[1], archive.name)
+        bad = subprocess.run(['bash', str(ROOT / 'scripts/build-release.sh'), str(out), '--sign'],
+                             text=True, capture_output=True, env=env, cwd=repo)
+        self.assertEqual(bad.returncode, 2)
+        extra = subprocess.run(['bash', str(ROOT / 'scripts/build-release.sh'), str(out), '--unsigned', 'extra'],
+                               text=True, capture_output=True, env=env, cwd=repo)
+        self.assertEqual(extra.returncode, 2)
+        # The tag check still applies to an unsigned build.
+        tag = f'v{version()}'
+        subprocess.run(['git', 'tag', '-a', tag, '-m', tag], cwd=repo, check=True)
+        subprocess.run(['git', 'commit', '--quiet', '--allow-empty', '-m', 'past the tag'], cwd=repo, check=True)
+        past = subprocess.run(['bash', str(ROOT / 'scripts/build-release.sh'), str(out), '--unsigned'],
+                              text=True, capture_output=True, env=env, cwd=repo)
+        self.assertNotEqual(past.returncode, 0)
+        self.assertIn(tag, past.stderr)
+
+    def test_signature_by_a_signing_subkey_verifies_against_the_primary_fingerprint(self):
+        primary = self.generate_key('release')
+        # Throwaway test key only: an empty passphrase keeps the new subkey unprotected.
+        gpg(self.home, '--pinentry-mode', 'loopback', '--passphrase', '', '--quick-add-key', primary, 'ed25519', 'sign', '0')
+        listing = gpg(self.home, '--with-colons', '--list-keys', primary).stdout.splitlines()
+        subkey = next(line.split(':')[9] for i, line in enumerate(listing)
+                      if line.startswith('fpr:') and listing[i - 1].startswith('sub:'))
+        keyring = self.export(primary, 'release.asc')
+        repo = self.sandbox_repo('repo')
+        out = self.tmp / 'dist'
+        env = dict(os.environ, GNUPGHOME=self.home)
+        self.assertEqual(subprocess.run(['bash', str(ROOT / 'scripts/build-release.sh'), str(out), '--unsigned'],
+                                        capture_output=True, env=env, cwd=repo).returncode, 0)
+        archive = out / f'whatsup-{version()}.tar.gz'
+        # A trailing ! makes gpg sign with exactly this subkey, as the signing node does.
+        gpg(self.home, '--local-user', subkey + '!', '--detach-sign', '--armor',
+            '--output', f'{archive}.asc', f'{archive}.sha256')
+        result = self.verify(archive, keyring, primary)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The same signature fails against a public key file that lacks the subkey.
+        primary_only = self.tmp / 'primary-only.asc'
+        primary_only.write_text(gpg(self.home, '--armor', '--export-options', 'export-minimal',
+                                    '--export-filter', 'drop-subkey=usage=~s', '--export', primary).stdout)
+        check = Path(tempfile.mkdtemp(prefix='gpg'))
+        try:
+            gpg(str(check), '--import', str(primary_only))
+            self.assertEqual(fingerprints(str(check)), [primary])
+            self.assertNotIn('sub:', gpg(str(check), '--with-colons', '--list-keys').stdout)
+        finally:
+            subprocess.run(['gpgconf', '--homedir', str(check), '--kill', 'gpg-agent'], capture_output=True)
+            shutil.rmtree(check, ignore_errors=True)
+        rejected = self.verify(archive, primary_only, primary)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('fingerprint mismatch', rejected.stderr)
 
     def test_build_refuses_a_dirty_tree_and_a_commit_past_the_release_tag(self):
         key = self.generate_key('release')

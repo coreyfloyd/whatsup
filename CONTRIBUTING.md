@@ -10,7 +10,7 @@ is 2.1.302. The runtime has no third-party Python dependencies.
 - `mod/hooks/`: reporting, templates, session facts, workers, enrichment and UI.
 - `mod/reader/`: bundled JSON bridge and Python package.
 - `mod/types/`: plugin state declarations.
-- `tests/`: Python contracts, sanitized replay inputs and snapshot builders.
+- `tests/`: Python contracts, sanitized replay inputs and their builders.
 - `mod/tests/`: engine contract and pane rendering tests.
 - `.claude-plugin/marketplace.json`: marketplace entry pointing to `mod/`.
 
@@ -72,12 +72,10 @@ shape and membership relationships needed by the contract. Record the capture
 source and sanitization in `tests/fixtures/manifest.json`; distinguish derived
 cases from observed facts. Do not record credentials or private issue bodies.
 
-Rebuild derived replay data and committed snapshots offline:
+Rebuild derived replay data offline:
 
 ```bash
 python3 tests/build_fixtures.py
-python3 tests/build_in_progress_fixtures.py
-python3 tests/build_pane_snapshots.py
 ```
 
 `mod/tests/fixtures/chosen*.ts` retain illustrated design references, not runtime

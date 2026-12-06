@@ -1,3 +1,4 @@
+import { sessionKey, writeSession } from './session-store'
 import type { CoreEngineInterface, On, SessionUsage, Timer } from 'claude-code'
 import { wrap } from './layout'
 
@@ -6,7 +7,7 @@ export type SessionFacts = {
   repository?: { name: string; page: string };
   pr?: { number: number; page: string; checks: 'passing' | 'failing' | 'pending' };
 }
-export const factsKey = (session: string) => `session-facts:${session}`
+export const factsKey = sessionKey('session-facts')
 
 export async function readSessionEnvironment($: CoreEngineInterface, session: string, folder: string) {
   const previous = await $.store.get(factsKey(session)) as SessionFacts | undefined
@@ -34,11 +35,10 @@ export async function readSessionEnvironment($: CoreEngineInterface, session: st
       }
     }
   } catch { /* Missing git/GitHub facts stay absent, never fabricated. */ }
-  await $.store.set(factsKey(session), facts)
+  await writeSession($, session, factsKey(session), facts)
 }
 
-export function registerSessionFacts(on: On, recorded: boolean) {
-  if (recorded) return
+export function registerSessionFacts(on: On) {
   const timers = new Map<string, Timer>()
   on('session.measure', async ($, e, next) => { $.ui.invalidate('ui.render'); return next(e) })
   on('ui.open', { id: 'session-status' }, async ($, e, next) => {

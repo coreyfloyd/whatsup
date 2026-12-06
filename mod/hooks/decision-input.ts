@@ -1,3 +1,4 @@
+import { sessionKey, writeSession } from './session-store'
 import type { CoreEngineInterface } from 'claude-code'
 import { decisionVersion, reportKey } from './report'
 import type { ContextReport, Decision, DecisionOption } from './report'
@@ -5,7 +6,7 @@ import type { ContextReport, Decision, DecisionOption } from './report'
 type Attempt = { attempt: string; status: 'sending' | 'sent' | 'failed' | 'unconfirmed'; reason?: string }
 export type AnswerState = { discussion?: Attempt; version: string; selected?: string; receipt?: { attempt: string; option: DecisionOption; status: 'sending' | 'sent' | 'failed' | 'unconfirmed'; reason?: string } }
 export type AnswerStates = Record<string, AnswerState>
-export const answersKey = (session: string) => `decision-answers:${session}`
+export const answersKey = sessionKey('decision-answers')
 // Serialize local read/modify/write operations, never the transport wait. Reports
 // and presses share this lane so removal/revision invalidates captured callbacks.
 const lanes = new Map<string, Promise<unknown>>()
@@ -29,9 +30,9 @@ export async function reconcileAnswers($: CoreEngineInterface, session: string, 
     const discussion = previous.discussion
     states[decision.identity] = { ...previous, ...(resume && discussion?.status === 'sending' ? { discussion: { ...discussion, status: 'unconfirmed' as const } } : {}), ...(resume && receipt?.status === 'sending' ? { receipt: { ...receipt, status: 'unconfirmed' as const } } : {}) }
   }
-  await $.store.set(answersKey(session), states)
+  await writeSession($, session, answersKey(session), states)
 }
-export const inputUnavailableKey = (session: string) => `decision-input-unavailable:${session}`
+export const inputUnavailableKey = sessionKey('decision-input-unavailable')
 export function answerText(decision: Decision, option: DecisionOption): string {
   return JSON.stringify({ action: 'Answer selected in the whatsup pane. Apply the receiving session’s normal authorization rules.', decision: { identity: decision.identity, question: decision.question }, answer: option })
 }
@@ -45,7 +46,7 @@ export async function selectAnswer($: CoreEngineInterface, session: string, iden
     const states = await answerStates($, session)
     const state = Object.hasOwn(states, identity) ? states[identity] : undefined
     if (state?.version === version && state.receipt && state.receipt.status !== 'failed') return
-    await $.store.set(answersKey(session), { ...states, [identity]: { ...state, version, selected: option } })
+    await writeSession($, session, answersKey(session), { ...states, [identity]: { ...state, version, selected: option } })
     $.ui.invalidate('ui.render')
   })
 }
@@ -71,13 +72,13 @@ async function submitDecision($: CoreEngineInterface, session: string, identity:
     if (kind === 'receipt' && !option) return
     const attempt = `${await $.clock.now()}:${++attemptNumber}`
     const receipt = { attempt, ...(kind === 'receipt' ? { option: option! } : {}), status: 'sending' as const }
-    await $.store.set(answersKey(session), { ...states, [identity]: { ...state, [kind]: receipt } })
+    await writeSession($, session, answersKey(session), { ...states, [identity]: { ...state, [kind]: receipt } })
     $.ui.invalidate('ui.render')
     const finish = (status: 'sent' | 'failed' | 'unconfirmed', reason?: string) => decisionLane(session, async () => {
       const latest = await answerStates($, session)
       const current = Object.hasOwn(latest, identity) ? latest[identity] : undefined
       if (current?.version !== version || current[kind]?.attempt !== attempt || current[kind].status === 'sent' || current[kind].status === 'failed') return
-      await $.store.set(answersKey(session), { ...latest, [identity]: { ...current, [kind]: { ...receipt, status, reason } } })
+      await writeSession($, session, answersKey(session), { ...latest, [identity]: { ...current, [kind]: { ...receipt, status, reason } } })
       $.ui.invalidate('ui.render')
     })
     const timeout = $.clock.after(15000, () => { void finish('unconfirmed', 'No acceptance confirmation received.') })
@@ -93,7 +94,7 @@ async function submitDecision($: CoreEngineInterface, session: string, identity:
       timeout.cancel()
       const reason = String(error)
       if (/no implementation for prompt\.submit|prompt\.submit.*(?:unsupported|not supported)/i.test(reason)) {
-        await $.store.set(inputUnavailableKey(session), true)
+        await writeSession($, session, inputUnavailableKey(session), true)
         await finish('failed', 'Input submission unavailable in this engine. Continue in the main conversation.')
       } else await finish('unconfirmed', 'The submission ended without confirmation.')
     })

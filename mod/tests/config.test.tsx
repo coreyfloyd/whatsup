@@ -9,6 +9,8 @@ function host(on: On, user?: unknown, repo?: unknown, root = '/project') {
   on('env.get', () => ({ value: '/home/user' }))
   on('fs.exists', (_$, e) => ({ value: e.path === `${root}/.git` || (e.path === '/project/.whatsup.json' && repo !== undefined) || (e.path === '/home/user/.config/whatsup/config.json' && user !== undefined) }))
   on('fs.read', (_$, e) => { reads.push(e.path); return { value: JSON.stringify(e.path.startsWith('/project/') ? repo : user) } })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.delete', (_$: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.get', (_$, e) => ({ value: store.get(e.key) }))
   on('store.set', (_$, e) => { store.set(e.key, e.value); return { value: undefined } })
   on('session.cwd', () => ({ value: '/tmp' }))

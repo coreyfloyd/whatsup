@@ -37,7 +37,7 @@ class ReleaseContract(unittest.TestCase):
                      'RELEASING.md', 'CONTRIBUTING.md', 'contracts/session-context.md',
                      'docs/read-module.md', 'docs/images/whatsup.png'):
             self.assertTrue((ROOT / name).is_file(), name)
-        for name in ('docs/design', 'docs/specs', 'docs/launch', 'docs/verification',
+        for name in ('docs/design', 'docs/launch', 'docs/verification',
                      '.claude/settings.local.json'):
             self.assertFalse((ROOT / name).exists(), name)
         self.assertIn('Apache License', (ROOT / 'LICENSE').read_text())
@@ -47,11 +47,27 @@ class ReleaseContract(unittest.TestCase):
         self.assertIn('python3', readme)
         self.assertIn('mcp__whatsup__report', readme)
 
+    def test_archive_leaves_out_private_paths(self):
+        if not (ROOT / '.git').exists():
+            self.skipTest('not a git checkout')
+        archive = subprocess.run(['git', 'archive', '--worktree-attributes', 'HEAD'],
+                                 cwd=ROOT, capture_output=True, check=True).stdout
+        import io
+        import tarfile
+        names = [m.name for m in tarfile.open(fileobj=io.BytesIO(archive)).getmembers() if not m.isdir()]
+        self.assertIn('mod/.claude-plugin/plugin.json', names)
+        private = ('AGENTS.md', 'CLAUDE.md', '.claude/', '.codex/', '.mcp.json',
+                   '.code-review-graph/', 'temporal/', 'docs/architecture/', 'docs/decisions/',
+                   'docs/evals/', 'docs/logs/', 'docs/plans/', 'docs/research/',
+                   'docs/reviews/', 'docs/specs/')
+        leaked = [name for name in names
+                  if any(name == p.rstrip('/') or name.startswith(p) for p in private)]
+        self.assertEqual(leaked, [])
+
     def test_replay_data_has_neutral_identities(self):
         owner = 'corey' + 'floyd'
         paths = (list((ROOT / 'tests/fixtures').glob('*.json')) +
-                 list((ROOT / 'mod/tests/fixtures').glob('*.ts')) +
-                 [ROOT / 'mod/hooks/snapshots.ts'])
+                 list((ROOT / 'mod/tests/fixtures').glob('*.ts')))
         for path in paths:
             content = path.read_text().lower()
             self.assertFalse(owner in content, str(path))
